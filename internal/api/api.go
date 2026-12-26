@@ -12,6 +12,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -30,7 +31,7 @@ var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
 		if t == nil {
 			return "never"
 		}
-		return t.Local().Format("2006-01-02 15:04")
+		return t.Local().Format("Jan 2, 15:04")
 	},
 	"pct": func(a, b int64) int64 {
 		if b <= 0 {
@@ -38,18 +39,63 @@ var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
 		}
 		return a * 100 / b
 	},
+	// eta is the time left for a download at its current rate, roughly.
+	"eta": func(d engine.Progress) string {
+		if d.Rate <= 0 || d.Total <= d.Bytes {
+			return ""
+		}
+		left := time.Duration((d.Total-d.Bytes)/d.Rate) * time.Second
+		switch {
+		case left < time.Minute:
+			return "under a minute left"
+		case left < time.Hour:
+			return fmt.Sprintf("%d min left", int(left.Minutes()))
+		default:
+			return fmt.Sprintf("%dh %02dm left", int(left.Hours()), int(left.Minutes())%60)
+		}
+	},
+	"downloadable": func(a engine.Archive) bool {
+		switch a.State {
+		case engine.StateOutdated, engine.StateDue, engine.StateMissing:
+			return true
+		}
+		return false
+	},
 }).ParseFS(files, "page.html"))
+
+// view is the status page's data: the status, with archives sorted into sections.
+type view struct {
+	engine.Status
+	Flash     string
+	Attention []engine.Archive // failed, unavailable or unknown
+	Next      []engine.Archive // downloading, due or missing
+	Waiting   []engine.Archive // outdated: newer release, local copy not max-age old yet
+	Current   []engine.Archive
+}
+
+func newView(s engine.Status, flash string) view {
+	v := view{Status: s, Flash: flash}
+	for _, a := range s.Archives {
+		switch {
+		case a.Error != "" || a.State == engine.StateUnavailable || a.State == engine.StateUnknown:
+			v.Attention = append(v.Attention, a)
+		case a.State == engine.StateDownloading || a.State == engine.StateDue || a.State == engine.StateMissing:
+			v.Next = append(v.Next, a)
+		case a.State == engine.StateOutdated:
+			v.Waiting = append(v.Waiting, a)
+		default:
+			v.Current = append(v.Current, a)
+		}
+	}
+	return v
+}
 
 // Handler returns the HTTP handler.
 func Handler(e *engine.Engine) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		data := struct {
-			engine.Status
-			Flash string
-		}{e.Status(), r.URL.Query().Get("error")}
-		if err := page.Execute(w, data); err != nil {
+		if err := page.Execute(w, newView(e.Status(), r.URL.Query().Get("error"))); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	})

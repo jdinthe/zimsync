@@ -3,87 +3,246 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>zimsync</title>
-{{if .Busy}}<meta http-equiv="refresh" content="10">{{end}}
+<title>{{if .Download}}{{pct .Download.Bytes .Download.Total}}% · {{end}}zimsync</title>
+{{if .Busy}}<meta http-equiv="refresh" content="15">{{end}}
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z'/%3E%3Cpath d='M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5'/%3E%3C/svg%3E">
 <style>
-  :root { color-scheme: light dark; --muted: #888; --line: #8884; --bad: #c0392b; --warn: #b7791f; --ok: #2f855a; }
-  body { font: 14px/1.45 system-ui, sans-serif; margin: 1.5rem auto; max-width: 72rem; padding: 0 1rem; }
-  h1 { font-size: 1.3rem; margin: 0 0 .25rem; }
-  .meta { color: var(--muted); margin-bottom: 1rem; }
-  .meta span { margin-right: 1.25rem; }
-  .counts { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
-  .counts div { border: 1px solid var(--line); border-radius: 6px; padding: .35rem .7rem; }
-  .counts b { font-size: 1.1rem; margin-right: .3rem; }
-  .err { color: var(--bad); }
-  form { display: inline; }
-  button { font: inherit; padding: .2rem .7rem; cursor: pointer; }
-  .flash { border: 1px solid var(--warn); border-radius: 6px; padding: .4rem .7rem; }
-  .scroll { overflow-x: auto; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { font-weight: 600; color: var(--muted); white-space: nowrap; }
-  td.num { text-align: right; }
-  td.num, td.rel, td.age { white-space: nowrap; }
-  td.state small { display: block; max-width: 28rem; overflow-wrap: anywhere; }
-  .state { white-space: nowrap; }
-  .current { color: var(--ok); }
-  .due, .missing, .downloading { color: var(--warn); }
-  .unavailable, .unknown { color: var(--bad); }
-  progress { width: 100%; height: .6rem; }
-  code { font-size: .92em; }
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9; --card: #fff; --text: #1c2026; --muted: #69707d; --line: #e3e6ea;
+    --accent: #2563eb; --accent-text: #fff;
+    --ok: #15803d; --ok-bg: #dcfce7;
+    --warn: #b45309; --warn-bg: #fef3c7;
+    --bad: #b91c1c; --bad-bg: #fee2e2;
+    --info: #1d4ed8; --info-bg: #dbeafe;
+    --idle: #4b5563; --idle-bg: #eceef1;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111418; --card: #1a1e24; --text: #e6e8eb; --muted: #949ba6; --line: #2a3038;
+      --accent: #3b82f6;
+      --ok: #4ade80; --ok-bg: #14301f;
+      --warn: #fbbf24; --warn-bg: #3a2c0c;
+      --bad: #f87171; --bad-bg: #3b1616;
+      --info: #93c5fd; --info-bg: #172a4a;
+      --idle: #b4bac4; --idle-bg: #262b33;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; background: var(--bg); color: var(--text); }
+  main { max-width: 64rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  code, .mono { font-family: var(--mono); font-size: .9em; }
+
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; margin-bottom: 1.25rem; }
+  .brand { display: flex; align-items: center; gap: .6rem; }
+  .brand svg { color: var(--accent); flex: none; }
+  h1 { font-size: 1.35rem; margin: 0; letter-spacing: -.01em; }
+  .brand small { display: block; color: var(--muted); font-size: .8rem; }
+  .actions { display: flex; gap: .5rem; }
+  .actions form, td form { margin: 0; }
+
+  button { font: inherit; font-weight: 500; border-radius: 7px; padding: .4rem .9rem; cursor: pointer;
+           border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.primary:hover { filter: brightness(1.08); }
+  button.small { padding: .2rem .6rem; font-size: .85em; }
+
+  .meta { display: flex; flex-wrap: wrap; gap: .35rem 1.25rem; color: var(--muted); font-size: .85rem; margin-bottom: 1rem; }
+  .meta b { color: var(--text); font-weight: 500; }
+  .busy { color: var(--info); font-weight: 500; }
+  .busy::before { content: ""; display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor;
+                  margin-right: .35rem; vertical-align: .05rem; animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .25; } }
+
+  .notice { border-radius: 8px; padding: .6rem .85rem; margin-bottom: 1rem; overflow-wrap: anywhere; }
+  .notice.warn { background: var(--warn-bg); color: var(--warn); }
+  .notice.bad { background: var(--bad-bg); color: var(--bad); }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: .6rem; margin-bottom: 1rem; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .6rem .85rem; border-top: 3px solid var(--c, var(--line)); }
+  .stat b { display: block; font-size: 1.5rem; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: .8rem; }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .85rem 1rem; margin-bottom: 1rem; }
+  .progress-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1rem; margin-bottom: .5rem; }
+  .progress-head code { overflow-wrap: anywhere; }
+  .progress-head span { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+  .bar { height: .5rem; border-radius: 99px; background: var(--idle-bg); overflow: hidden; }
+  .bar div { height: 100%; background: var(--accent); border-radius: 99px; transition: width .4s; }
+
+  section { margin-top: 1.5rem; }
+  h2, summary { font-size: .8rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 .5rem; }
+  h2 .n, summary .n { font-weight: 500; margin-left: .3rem; }
+  details > summary { cursor: pointer; list-style: none; }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::before { content: "▸"; display: inline-block; width: 1em; transition: transform .15s; }
+  details[open] > summary::before { transform: rotate(90deg); }
+  .hint { color: var(--muted); font-size: .85rem; margin: -.25rem 0 .6rem; }
+
+  table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  th { text-align: left; font-weight: 500; font-size: .8rem; color: var(--muted); padding: .5rem .75rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: .55rem .75rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr:hover { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+  col.state { width: 7.5rem; } col.rel { width: 11rem; } col.size { width: 6.5rem; } col.act { width: 7rem; }
+  td.name code { overflow-wrap: anywhere; }
+  td.name .sub { color: var(--muted); font-size: .8rem; }
+  td.name .err { color: var(--bad); font-size: .8rem; margin-top: .15rem; overflow-wrap: anywhere; }
+  .rel, .size { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .rel .arrow { color: var(--muted); margin: 0 .3rem; }
+  .rel .new { font-weight: 600; }
+  th.size, td.size { text-align: right; }
+  td.size { color: var(--muted); }
+  td.act { text-align: right; white-space: nowrap; }
+
+  .pill { display: inline-block; font-size: .75rem; font-weight: 600; padding: .1rem .55rem; border-radius: 99px; white-space: nowrap;
+          color: var(--idle); background: var(--idle-bg); }
+  .pill.current { color: var(--ok); background: var(--ok-bg); }
+  .pill.due, .pill.missing { color: var(--warn); background: var(--warn-bg); }
+  .pill.downloading { color: var(--info); background: var(--info-bg); }
+  .pill.unavailable, .pill.unknown { color: var(--bad); background: var(--bad-bg); }
+
+  .unmanaged ul { margin: 0; padding-left: 1.25rem; }
+  footer { margin-top: 2rem; color: var(--muted); font-size: .8rem; text-align: center; }
+  footer a { color: inherit; }
+
+  /* Phones: rows become stacked cards, nothing scrolls sideways. */
+  @media (max-width: 640px) {
+    thead { display: none; }
+    table, tbody, tr, td { display: block; }
+    tbody tr { display: grid; grid-template-columns: 1fr auto; gap: .35rem .75rem; padding: .65rem .8rem; border-bottom: 1px solid var(--line); }
+    tbody tr:last-child { border-bottom: 0; }
+    td { padding: 0; border: 0; }
+    td.name { grid-column: 1 / -1; }
+    td.state { grid-row: 2; grid-column: 1; }
+    td.rel { grid-row: 2; grid-column: 2; text-align: right; }
+    td.size { grid-row: 3; grid-column: 1; text-align: left; }
+    td.act { grid-row: 3; grid-column: 2; }
+  }
 </style>
 </head>
 <body>
-<h1>zimsync</h1>
-<div class="meta">
-  <span>Checked {{when .CheckedAt}}</span>
-  <span>Next check {{if .NextCheck}}{{when .NextCheck}}{{else}}after this run{{end}}</span>
-  {{with .Disk}}<span>{{size .Free}} free of {{size .Total}}</span>{{end}}
-  <span>Downloads: {{if .AutoAcquire}}automatic{{else}}manual{{end}}</span>
-  {{if .Busy}}<span><b>{{.Busy}}…</b></span>{{end}}
-  <span>v{{.Version}}</span>
-</div>
-{{with .Flash}}<p class="flash">{{.}}</p>{{end}}
-{{with .CheckError}}<p class="err">Last check: {{.}}</p>{{end}}
-{{with .Library.Error}}<p class="err">Library: {{.}}</p>{{end}}
+<main>
+<header>
+  <div class="brand">
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/><path d="M9 8h7M9 11h5"/></svg>
+    <div><h1>zimsync</h1><small>Kiwix archives</small></div>
+  </div>
+  <div class="actions">
+    <form method="post" action="/check"><button>Check now</button></form>
+    {{if or .Summary.Due .Summary.Missing}}<form method="post" action="/acquire"><button class="primary">Download due</button></form>{{end}}
+  </div>
+</header>
 
-<div class="counts">
-  <div><b>{{.Summary.Current}}</b>current</div>
-  <div><b>{{.Summary.Outdated}}</b>outdated</div>
-  <div><b>{{.Summary.Due}}</b>due</div>
-  <div><b>{{.Summary.Missing}}</b>missing</div>
-  {{if .Summary.Unavailable}}<div class="err"><b>{{.Summary.Unavailable}}</b>unavailable</div>{{end}}
-  {{if .Summary.Failed}}<div class="err"><b>{{.Summary.Failed}}</b>failed</div>{{end}}
-  <form method="post" action="/check"><button>Check now</button></form>
-  {{if or .Summary.Due .Summary.Missing}}<form method="post" action="/acquire"><button>Download due</button></form>{{end}}
+<div class="meta">
+  {{if .Busy}}<span class="busy">{{.Busy}}</span>{{end}}
+  <span>Checked <b>{{when .CheckedAt}}</b></span>
+  <span>Next check <b>{{if .NextCheck}}{{when .NextCheck}}{{else}}after this run{{end}}</b></span>
+  {{with .Disk}}<span><b>{{size .Free}}</b> free of {{size .Total}}</span>{{end}}
+  <span>Downloads <b>{{if .AutoAcquire}}automatic{{else}}manual{{end}}</b></span>
+</div>
+
+{{with .Flash}}<div class="notice warn">{{.}}</div>{{end}}
+{{with .CheckError}}<div class="notice bad">Last check: {{.}}</div>{{end}}
+{{with .Library.Error}}<div class="notice bad">Library: {{.}}</div>{{end}}
+
+<div class="stats">
+  <div class="stat" style="--c: var(--ok)"><b>{{.Summary.Current}}</b><span>current</span></div>
+  <div class="stat" style="--c: var(--warn)"><b>{{.Summary.Due}}</b><span>due</span></div>
+  <div class="stat" style="--c: var(--warn)"><b>{{.Summary.Missing}}</b><span>missing</span></div>
+  <div class="stat" style="--c: var(--idle)"><b>{{.Summary.Outdated}}</b><span>waiting on max-age</span></div>
+  {{if .Summary.Failed}}<div class="stat" style="--c: var(--bad)"><b>{{.Summary.Failed}}</b><span>failed</span></div>{{end}}
+  {{if .Summary.Unavailable}}<div class="stat" style="--c: var(--bad)"><b>{{.Summary.Unavailable}}</b><span>unavailable</span></div>{{end}}
 </div>
 
 {{with .Download}}
-<p>Downloading <code>{{.File}}</code>: {{size .Bytes}}{{if .Total}} of {{size .Total}} ({{pct .Bytes .Total}}%){{end}}{{if .Rate}}, {{size .Rate}}/s{{end}}
-{{if .Total}}<br><progress max="{{.Total}}" value="{{.Bytes}}"></progress>{{end}}</p>
+<div class="card">
+  <div class="progress-head">
+    <code>{{.File}}</code>
+    <span>{{size .Bytes}}{{if .Total}} of {{size .Total}} · {{pct .Bytes .Total}}%{{end}}{{if .Rate}} · {{size .Rate}}/s{{end}}{{with eta .}} · {{.}}{{end}}</span>
+  </div>
+  {{if .Total}}<div class="bar"><div style="width: {{pct .Bytes .Total}}%"></div></div>{{end}}
+</div>
 {{end}}
 
-<div class="scroll"><table>
-  <thead><tr><th>Archive</th><th>State</th><th>On disk</th><th>Newest</th><th class="num">Size</th><th>Max age</th><th></th></tr></thead>
+{{define "rows"}}
+<table>
+  <colgroup><col><col class="state"><col class="rel"><col class="size"><col class="act"></colgroup>
+  <thead><tr><th>Archive</th><th>State</th><th>On disk → newest</th><th class="size">Size</th><th></th></tr></thead>
   <tbody>
-  {{range .Archives}}
+  {{range .}}
   <tr>
-    <td><code>{{.Base}}</code><br><small style="color:var(--muted)">{{.Dir}}</small></td>
-    <td class="state {{.State}}">{{.State}}{{with .Error}}<small class="err">{{.}}</small>{{end}}</td>
-    <td class="rel">{{or .LocalRelease "–"}}</td>
-    <td class="rel">{{or .LatestRelease "–"}}</td>
-    <td class="num">{{if .Size}}{{size .Size}}{{end}}</td>
-    <td class="age">{{.MaxAge}}</td>
-    <td>{{if or (eq .State "outdated") (eq .State "due") (eq .State "missing")}}<form method="post" action="/acquire?name={{.Base}}"><button>Download</button></form>{{end}}</td>
+    <td class="name">
+      <code>{{.Base}}</code>
+      <div class="sub">{{.Dir}} · max-age {{.MaxAge}}{{with .LastAcquired}} · got {{when .}}{{end}}</div>
+      {{with .Error}}<div class="err">{{.}}</div>{{end}}
+    </td>
+    <td class="state"><span class="pill {{.State}}">{{.State}}</span></td>
+    <td class="rel">
+      {{- if and .LocalRelease (ne .LocalRelease .LatestRelease)}}{{.LocalRelease}}<span class="arrow">→</span><span class="new">{{or .LatestRelease "?"}}</span>
+      {{- else if .LocalRelease}}{{.LocalRelease}}
+      {{- else}}<span class="arrow">→</span><span class="new">{{or .LatestRelease "–"}}</span>{{end -}}
+    </td>
+    <td class="size">{{if .Size}}{{size .Size}}{{end}}</td>
+    <td class="act">{{if downloadable .}}<form method="post" action="/acquire?name={{.Base}}"><button class="small">Download</button></form>{{end}}</td>
   </tr>
   {{end}}
   </tbody>
-</table></div>
+</table>
+{{end}}
+
+{{if .Attention}}
+<section>
+  <h2>Needs attention<span class="n">{{len .Attention}}</span></h2>
+  <p class="hint">Failed downloads retry on the next run. Unavailable means the server has no file by that name: check the list for a typo or a renamed archive.</p>
+  {{template "rows" .Attention}}
+</section>
+{{end}}
+
+{{if .Next}}
+<section>
+  <h2>Up next<span class="n">{{len .Next}}</span></h2>
+  <p class="hint">Downloaded smallest first{{if not .AutoAcquire}}, when you press Download due{{end}}.</p>
+  {{template "rows" .Next}}
+</section>
+{{end}}
+
+{{if .Waiting}}
+<section>
+  <h2>Waiting on max-age<span class="n">{{len .Waiting}}</span></h2>
+  <p class="hint">A newer release exists. It downloads once the copy on disk reaches its max-age, or now with Download.</p>
+  {{template "rows" .Waiting}}
+</section>
+{{end}}
+
+{{if .Current}}
+<section>
+  <details id="current">
+    <summary>Current<span class="n">{{len .Current}}</span></summary>
+    {{template "rows" .Current}}
+  </details>
+</section>
+{{end}}
 
 {{if .Unmanaged}}
-<h2 style="font-size:1rem;margin-top:1.5rem">Not in the list</h2>
-<p class="meta">On disk and served, but no list line covers them. zimsync leaves them alone; delete them by hand if they're no longer wanted.</p>
-<ul>{{range .Unmanaged}}<li><code>{{.}}</code></li>{{end}}</ul>
+<section class="unmanaged">
+  <h2>Not in the list<span class="n">{{len .Unmanaged}}</span></h2>
+  <p class="hint">On disk and served, but no list line covers them. zimsync leaves them alone; delete them by hand if they're no longer wanted.</p>
+  <ul>{{range .Unmanaged}}<li><code>{{.}}</code></li>{{end}}</ul>
+</section>
 {{end}}
+
+<footer>zimsync {{.Version}} · <a href="/status">status JSON</a> · <a href="https://github.com/jdinthe/zimsync">source</a></footer>
+</main>
+<script>
+  // Keep the Current section open across the auto-refresh while busy.
+  const current = document.getElementById("current");
+  if (current) {
+    current.open = sessionStorage.getItem("current-open") === "1";
+    current.addEventListener("toggle", () => sessionStorage.setItem("current-open", current.open ? "1" : "0"));
+  }
+</script>
 </body>
 </html>
