@@ -17,15 +17,19 @@
   .err { color: var(--bad); }
   form { display: inline; }
   button { font: inherit; padding: .2rem .7rem; cursor: pointer; }
+  .flash { border: 1px solid var(--warn); border-radius: 6px; padding: .4rem .7rem; }
+  .scroll { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; }
   th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { font-weight: 600; color: var(--muted); }
-  td.num { text-align: right; white-space: nowrap; }
+  th { font-weight: 600; color: var(--muted); white-space: nowrap; }
+  td.num { text-align: right; }
+  td.num, td.rel, td.age { white-space: nowrap; }
+  td.state small { display: block; max-width: 28rem; overflow-wrap: anywhere; }
   .state { white-space: nowrap; }
   .current { color: var(--ok); }
   .due, .missing, .downloading { color: var(--warn); }
   .unavailable, .unknown { color: var(--bad); }
-  progress { width: 100%; }
+  progress { width: 100%; height: .6rem; }
   code { font-size: .92em; }
 </style>
 </head>
@@ -33,12 +37,13 @@
 <h1>zimsync</h1>
 <div class="meta">
   <span>Checked {{when .CheckedAt}}</span>
-  <span>Next check {{when .NextCheck}}</span>
+  <span>Next check {{if .NextCheck}}{{when .NextCheck}}{{else}}after this run{{end}}</span>
   {{with .Disk}}<span>{{size .Free}} free of {{size .Total}}</span>{{end}}
   <span>Downloads: {{if .AutoAcquire}}automatic{{else}}manual{{end}}</span>
   {{if .Busy}}<span><b>{{.Busy}}…</b></span>{{end}}
   <span>v{{.Version}}</span>
 </div>
+{{with .Flash}}<p class="flash">{{.}}</p>{{end}}
 {{with .CheckError}}<p class="err">Last check: {{.}}</p>{{end}}
 {{with .Library.Error}}<p class="err">Library: {{.}}</p>{{end}}
 
@@ -58,22 +63,22 @@
 {{if .Total}}<br><progress max="{{.Total}}" value="{{.Bytes}}"></progress>{{end}}</p>
 {{end}}
 
-<table>
+<div class="scroll"><table>
   <thead><tr><th>Archive</th><th>State</th><th>On disk</th><th>Newest</th><th class="num">Size</th><th>Max age</th><th></th></tr></thead>
   <tbody>
   {{range .Archives}}
   <tr>
     <td><code>{{.Base}}</code><br><small style="color:var(--muted)">{{.Dir}}</small></td>
-    <td class="state {{.State}}">{{.State}}{{with .Error}}<br><small class="err">{{.}}</small>{{end}}</td>
-    <td>{{or .LocalRelease "–"}}</td>
-    <td>{{or .LatestRelease "–"}}</td>
+    <td class="state {{.State}}">{{.State}}{{with .Error}}<small class="err">{{.}}</small>{{end}}</td>
+    <td class="rel">{{or .LocalRelease "–"}}</td>
+    <td class="rel">{{or .LatestRelease "–"}}</td>
     <td class="num">{{if .Size}}{{size .Size}}{{end}}</td>
-    <td>{{.MaxAge}}</td>
+    <td class="age">{{.MaxAge}}</td>
     <td>{{if or (eq .State "outdated") (eq .State "due") (eq .State "missing")}}<form method="post" action="/acquire?name={{.Base}}"><button>Download</button></form>{{end}}</td>
   </tr>
   {{end}}
   </tbody>
-</table>
+</table></div>
 
 {{if .Unmanaged}}
 <h2 style="font-size:1rem;margin-top:1.5rem">Not in the list</h2>

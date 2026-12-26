@@ -26,7 +26,7 @@ var ErrUnknownArchive = errors.New("no such archive")
 // missing; named archives are downloaded whenever a newer release exists, whatever their
 // max-age. It uses the last check's results, so run Check first.
 func (e *Engine) Acquire(ctx context.Context, names []string) error {
-	e.setBusy("acquiring")
+	e.setBusy("downloading")
 	defer e.setBusy("")
 
 	todo, err := e.pick(names)
@@ -125,13 +125,13 @@ func (e *Engine) size(ctx context.Context, a Archive) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	resp, err := e.cfg.Client.Do(req)
+	resp, err := e.do(req)
 	if err != nil {
 		return 0, err
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.ContentLength < 0 {
-		return 0, fmt.Errorf("HEAD %s: %s", req.URL, resp.Status)
+		return 0, statusError(resp)
 	}
 	return resp.ContentLength, nil
 }
@@ -270,7 +270,7 @@ func (e *Engine) fetchOnce(ctx context.Context, url, part string) error {
 	if off > 0 {
 		req.Header.Set("Range", "bytes="+strconv.FormatInt(off, 10)+"-")
 	}
-	resp, err := e.cfg.Client.Do(req)
+	resp, err := e.do(req)
 	if err != nil {
 		return err
 	}
@@ -310,9 +310,9 @@ func (e *Engine) fetchOnce(ctx context.Context, url, part string) error {
 		}
 		return errors.New("partial file is larger than the download; restarting")
 	case http.StatusNotFound, http.StatusGone, http.StatusForbidden:
-		return permanentError{fmt.Errorf("GET %s: %s", url, resp.Status)}
+		return permanentError{statusError(resp)}
 	default:
-		return fmt.Errorf("GET %s: %s", url, resp.Status)
+		return statusError(resp)
 	}
 
 	e.mu.Lock()
@@ -420,13 +420,13 @@ func (e *Engine) checksum(ctx context.Context, url string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	resp, err := e.cfg.Client.Do(req)
+	resp, err := e.do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GET %s: %s", url, resp.Status)
+		return "", statusError(resp)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if err != nil {

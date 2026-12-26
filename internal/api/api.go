@@ -14,6 +14,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/jdinthe/zimsync/internal/catalog"
@@ -44,7 +45,11 @@ func Handler(e *engine.Engine) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := page.Execute(w, e.Status()); err != nil {
+		data := struct {
+			engine.Status
+			Flash string
+		}{e.Status(), r.URL.Query().Get("error")}
+		if err := page.Execute(w, data); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	})
@@ -64,19 +69,35 @@ func Handler(e *engine.Engine) http.Handler {
 }
 
 func respond(w http.ResponseWriter, r *http.Request, err error) {
+	// The status page's buttons post a form: send them back to the page, with any error.
+	if r.Header.Get("Content-Type") == "application/x-www-form-urlencoded" {
+		to := "/"
+		if err != nil {
+			to += "?error=" + url.QueryEscape(message(err))
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
+	}
 	switch {
 	case errors.Is(err, engine.ErrBusy):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": message(err)})
 	case errors.Is(err, engine.ErrUnknownArchive):
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such archive (names are as /status lists them; run a check after editing the list)"})
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": message(err)})
 	case err != nil:
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-	case r.Header.Get("Content-Type") == "application/x-www-form-urlencoded":
-		// From the status page's buttons: back to the page.
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": message(err)})
 	default:
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
 	}
+}
+
+func message(err error) string {
+	switch {
+	case errors.Is(err, engine.ErrBusy):
+		return "Already busy: a check or download is running. Try again once it's done."
+	case errors.Is(err, engine.ErrUnknownArchive):
+		return "No such archive (names are as /status lists them; run a check after editing the list)."
+	}
+	return err.Error()
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

@@ -31,6 +31,11 @@ type fakeKiwix struct {
 }
 
 func (f *fakeKiwix) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Like dumps.wikimedia.org, a Kiwix mirror: Go's default User-Agent is refused.
+	if strings.HasPrefix(r.UserAgent(), "Go-http-client") {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	p := strings.TrimPrefix(r.URL.Path, "/zim/")
 	if dir, ok := strings.CutSuffix(p, "/"); ok {
 		for k := range f.files {
@@ -118,6 +123,7 @@ func setup(t *testing.T, list string, fk *fakeKiwix) (*Engine, string) {
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now:       func() time.Time { return now },
 		RetryWait: time.Millisecond,
+		UserAgent: "zimsync/test",
 	}, "test")
 	if err != nil {
 		t.Fatal(err)
@@ -317,5 +323,35 @@ for f in "$@"; do echo "$(basename "$f")" >> "$lib"; done
 	}
 	if _, err := os.Stat(filepath.Join(data, "library.xml.new")); err == nil {
 		t.Error("temp library left behind")
+	}
+}
+
+func TestUserAgent(t *testing.T) {
+	fk := &fakeKiwix{files: map[string][]byte{"a/x_2026-11.zim": blob(100, 1)}}
+	e, _ := setup(t, "a x\n", fk)
+	ctx := context.Background()
+	e.cfg.UserAgent = ""
+	e.Check(ctx)
+	if s := e.Status(); !strings.Contains(s.CheckError, "a") || byName(s)["x"].State != StateUnknown {
+		t.Fatalf("without a User-Agent the fake mirror should refuse the listing: %+v", s)
+	}
+	e.cfg.UserAgent = "zimsync/test"
+	e.Check(ctx)
+	if err := e.Acquire(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestShortErrors(t *testing.T) {
+	fk := &fakeKiwix{files: map[string][]byte{"a/x_2026-11.zim": blob(100, 1)}}
+	e, data := setup(t, "a x\n", fk)
+	ctx := context.Background()
+	e.Check(ctx)
+	delete(fk.files, "a/x_2026-11.zim") // gone between the check and the download
+	os.Remove(filepath.Join(data, "x_2026-11.zim.part"))
+	e.Acquire(ctx, nil)
+	msg := byName(e.Status())["x"].Error
+	if !strings.HasPrefix(msg, "404 Not Found from 127.0.0.1") || strings.Contains(msg, "/zim/") {
+		t.Errorf("want a short error naming the host, got %q", msg)
 	}
 }

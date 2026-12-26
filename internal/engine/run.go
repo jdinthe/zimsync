@@ -58,21 +58,22 @@ func (e *Engine) Run(ctx context.Context) {
 		e.log.Error("updating library", "err", err)
 	}
 
-	// First check: right away, unless the last one (from the state file) is recent.
+	// The schedule survives restarts (lastRun is in the state file): the first scheduled run
+	// is right away, or when the interval since the last one is up.
 	wait := time.Duration(0)
 	e.mu.Lock()
-	if e.lastRun != nil && e.cfg.CheckEvery > 0 {
+	if e.lastRun != nil {
 		wait = max(0, e.cfg.CheckEvery-e.cfg.Now().Sub(*e.lastRun))
 	}
 	e.mu.Unlock()
-	if wait > 0 {
-		// Fill in the status from the disk and the server's listings without waiting, but
-		// keep the schedule (and don't download) until the next check is due.
-		e.runJob(ctx, job{}, false)
-	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	e.setNext(wait)
+	if wait > 0 {
+		// Not due yet, but fill in the status now, and pick up downloads that were due or
+		// interrupted (a restart mid-download resumes it) without moving the schedule.
+		e.runJob(ctx, job{}, false)
+	}
 
 	for {
 		select {
@@ -101,11 +102,13 @@ func (e *Engine) Run(ctx context.Context) {
 	}
 }
 
-func (e *Engine) runJob(ctx context.Context, j job, mayAcquire bool) {
-	if mayAcquire {
+// runJob checks, then downloads if the job asks or AutoAcquire is on. record: this run counts
+// for the schedule (and the next check is shown as "after this run" until it's done).
+func (e *Engine) runJob(ctx context.Context, j job, record bool) {
+	if record {
 		now := e.cfg.Now()
 		e.mu.Lock()
-		e.lastRun = &now
+		e.lastRun, e.nextCheck = &now, nil
 		e.save()
 		e.mu.Unlock()
 	}
@@ -115,7 +118,7 @@ func (e *Engine) runJob(ctx context.Context, j job, mayAcquire bool) {
 		}
 		return
 	}
-	if !mayAcquire || !(j.acquire || e.cfg.AutoAcquire) {
+	if !j.acquire && !e.cfg.AutoAcquire {
 		return
 	}
 	if err := e.Acquire(ctx, j.names); err != nil && ctx.Err() == nil {

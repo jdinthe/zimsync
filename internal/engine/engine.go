@@ -34,6 +34,7 @@ type Config struct {
 	Library     string         // library file name in Dir; "" disables
 	KiwixManage string         // kiwix-manage binary, used to write the library
 	Client      *http.Client
+	UserAgent   string // sent with every request; some mirrors refuse Go's default
 	Logger      *slog.Logger
 	Now         func() time.Time
 	Retries     int           // download attempts per file
@@ -99,7 +100,7 @@ type Progress struct {
 // Status is everything /status reports.
 type Status struct {
 	Version     string     `json:"version"`
-	Busy        string     `json:"busy,omitempty"` // "checking" or "acquiring"
+	Busy        string     `json:"busy,omitempty"` // "checking" or "downloading"
 	CheckedAt   *time.Time `json:"checked_at,omitempty"`
 	NextCheck   *time.Time `json:"next_check,omitempty"`
 	CheckError  string     `json:"check_error,omitempty"`
@@ -487,19 +488,33 @@ func (e *Engine) listing(ctx context.Context, dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := e.cfg.Client.Do(req)
+	resp, err := e.do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: %s", req.URL, resp.Status)
+		return nil, statusError(resp)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		return nil, err
 	}
 	return catalog.ParseListing(string(b)), nil
+}
+
+// do sends a request with zimsync's User-Agent.
+func (e *Engine) do(req *http.Request) (*http.Response, error) {
+	if e.cfg.UserAgent != "" {
+		req.Header.Set("User-Agent", e.cfg.UserAgent)
+	}
+	return e.cfg.Client.Do(req)
+}
+
+// statusError describes a bad response by status and the host that sent it (after
+// redirects: usually a mirror), without the long URL.
+func statusError(resp *http.Response) error {
+	return fmt.Errorf("%s from %s", resp.Status, resp.Request.URL.Host)
 }
 
 func (e *Engine) setBusy(s string) {

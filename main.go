@@ -38,6 +38,7 @@ import (
 	"syscall"
 	"text/tabwriter"
 	"time"
+	_ "time/tzdata" // the base image has no zoneinfo; this makes TZ work
 
 	"github.com/jdinthe/zimsync/internal/api"
 	"github.com/jdinthe/zimsync/internal/catalog"
@@ -144,6 +145,7 @@ func config() (engine.Config, string, error) {
 		BaseURL:     env("ZIMSYNC_BASE_URL", "https://download.kiwix.org/zim"),
 		Library:     env("ZIMSYNC_LIBRARY", "library.xml"),
 		KiwixManage: env("ZIMSYNC_KIWIX_MANAGE", "kiwix-manage"),
+		UserAgent:   "zimsync/" + version + " (+https://github.com/jdinthe/zimsync)",
 		Logger:      logger,
 	}
 	var err error
