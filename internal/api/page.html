@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zimsync</title>
+{{if .Busy}}<meta http-equiv="refresh" content="10">{{end}}
+<style>
+  :root { color-scheme: light dark; --muted: #888; --line: #8884; --bad: #c0392b; --warn: #b7791f; --ok: #2f855a; }
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 1.5rem auto; max-width: 72rem; padding: 0 1rem; }
+  h1 { font-size: 1.3rem; margin: 0 0 .25rem; }
+  .meta { color: var(--muted); margin-bottom: 1rem; }
+  .meta span { margin-right: 1.25rem; }
+  .counts { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+  .counts div { border: 1px solid var(--line); border-radius: 6px; padding: .35rem .7rem; }
+  .counts b { font-size: 1.1rem; margin-right: .3rem; }
+  .err { color: var(--bad); }
+  form { display: inline; }
+  button { font: inherit; padding: .2rem .7rem; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); }
+  td.num { text-align: right; white-space: nowrap; }
+  .state { white-space: nowrap; }
+  .current { color: var(--ok); }
+  .due, .missing, .downloading { color: var(--warn); }
+  .unavailable, .unknown { color: var(--bad); }
+  progress { width: 100%; }
+  code { font-size: .92em; }
+</style>
+</head>
+<body>
+<h1>zimsync</h1>
+<div class="meta">
+  <span>Checked {{when .CheckedAt}}</span>
+  <span>Next check {{when .NextCheck}}</span>
+  {{with .Disk}}<span>{{size .Free}} free of {{size .Total}}</span>{{end}}
+  <span>Downloads: {{if .AutoAcquire}}automatic{{else}}manual{{end}}</span>
+  {{if .Busy}}<span><b>{{.Busy}}…</b></span>{{end}}
+  <span>v{{.Version}}</span>
+</div>
+{{with .CheckError}}<p class="err">Last check: {{.}}</p>{{end}}
+{{with .Library.Error}}<p class="err">Library: {{.}}</p>{{end}}
+
+<div class="counts">
+  <div><b>{{.Summary.Current}}</b>current</div>
+  <div><b>{{.Summary.Outdated}}</b>outdated</div>
+  <div><b>{{.Summary.Due}}</b>due</div>
+  <div><b>{{.Summary.Missing}}</b>missing</div>
+  {{if .Summary.Unavailable}}<div class="err"><b>{{.Summary.Unavailable}}</b>unavailable</div>{{end}}
+  {{if .Summary.Failed}}<div class="err"><b>{{.Summary.Failed}}</b>failed</div>{{end}}
+  <form method="post" action="/check"><button>Check now</button></form>
+  {{if or .Summary.Due .Summary.Missing}}<form method="post" action="/acquire"><button>Download due</button></form>{{end}}
+</div>
+
+{{with .Download}}
+<p>Downloading <code>{{.File}}</code>: {{size .Bytes}}{{if .Total}} of {{size .Total}} ({{pct .Bytes .Total}}%){{end}}{{if .Rate}}, {{size .Rate}}/s{{end}}
+{{if .Total}}<br><progress max="{{.Total}}" value="{{.Bytes}}"></progress>{{end}}</p>
+{{end}}
+
+<table>
+  <thead><tr><th>Archive</th><th>State</th><th>On disk</th><th>Newest</th><th class="num">Size</th><th>Max age</th><th></th></tr></thead>
+  <tbody>
+  {{range .Archives}}
+  <tr>
+    <td><code>{{.Base}}</code><br><small style="color:var(--muted)">{{.Dir}}</small></td>
+    <td class="state {{.State}}">{{.State}}{{with .Error}}<br><small class="err">{{.}}</small>{{end}}</td>
+    <td>{{or .LocalRelease "–"}}</td>
+    <td>{{or .LatestRelease "–"}}</td>
+    <td class="num">{{if .Size}}{{size .Size}}{{end}}</td>
+    <td>{{.MaxAge}}</td>
+    <td>{{if or (eq .State "outdated") (eq .State "due") (eq .State "missing")}}<form method="post" action="/acquire?name={{.Base}}"><button>Download</button></form>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+
+{{if .Unmanaged}}
+<h2 style="font-size:1rem;margin-top:1.5rem">Not in the list</h2>
+<p class="meta">On disk and served, but no list line covers them. zimsync leaves them alone; delete them by hand if they're no longer wanted.</p>
+<ul>{{range .Unmanaged}}<li><code>{{.}}</code></li>{{end}}</ul>
+{{end}}
+</body>
+</html>

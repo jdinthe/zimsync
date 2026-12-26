@@ -1,0 +1,13 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "timezone": "America/Los_Angeles",
+  "schedule": ["before 9am on saturday"],
+  "packageRules": [
+    {
+      "description": "kiwix-tools must match the kiwix-serve version in the homelab repo: bump them together.",
+      "matchPackageNames": ["ghcr.io/kiwix/kiwix-tools"],
+      "dependencyDashboardApproval": true
+    }
+  ]
+}
